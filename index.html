@@ -63,6 +63,8 @@ button.ghost{border:2px solid var(--line);background:#fff;border-radius:14px;pad
 .tag.carry{background:#eafaf2;color:#2f8a64}
 .list .amt{margin-left:auto;font-weight:700;white-space:nowrap}
 .list .del{border:none;background:none;color:var(--ink-m);font-size:16px;padding:4px}
+#logList li.tap{cursor:pointer}
+#logList li.tap:active{background:var(--pink-l)}
 .list .mv{border:2px solid var(--line);background:#fff;border-radius:10px;color:var(--ink-m);font-size:13px;width:34px;height:34px;padding:0}
 .list .mv:disabled{opacity:.35}
 .empty{color:var(--ink-m);font-size:13px;text-align:center;padding:14px 0}
@@ -146,6 +148,7 @@ th{font-size:11px;color:var(--ink-m);font-weight:500}
 <section id="tab-log">
   <div class="card">
     <h2>📒 今月のきろく</h2>
+    <div class="sub" style="margin:-4px 0 6px">タップすると修正できるよ</div>
     <ul class="list" id="logList"></ul>
   </div>
 </section>
@@ -235,12 +238,13 @@ th{font-size:11px;color:var(--ink-m);font-weight:500}
 
 <dialog id="entryDlg"><form class="dlg" method="dialog" id="entryForm" novalidate>
   <h3 id="entryTitle"></h3>
+  <div id="typeWrap" hidden><label>種類</label><div class="catpick" id="typePick"></div></div>
   <label for="eDate">日付</label><input id="eDate" type="date">
   <label for="eAmt">金額（円）</label><input id="eAmt" type="number" inputmode="numeric" min="1" step="1" placeholder="例：3000">
   <div id="catWrap"><label>なにに使った？</label><div class="catpick" id="catPick"></div></div>
   <label for="eMemo">メモ（なくてもOK）</label><input id="eMemo" type="text" maxlength="40" placeholder="例：ランチ、SHEIN">
   <div class="err" id="eErr"></div>
-  <div class="btns"><button class="ghost" value="cancel" type="button" id="eCancel">やめる</button><button class="main" type="submit">きろくする</button></div>
+  <div class="btns"><button class="ghost" value="cancel" type="button" id="eCancel">やめる</button><button class="main" type="submit" id="eSubmit">きろくする</button></div>
 </form></dialog>
 
 <dialog id="famDlg"><form class="dlg" method="dialog" id="famForm" novalidate>
@@ -402,6 +406,8 @@ function renderLog() {
       if (!armed) { armed = true; del.textContent = '消す？'; del.style.color = 'var(--bad)'; setTimeout(() => { armed = false; del.textContent = '✕'; del.style.color = ''; }, 2500); return; }
       state.entries = state.entries.filter((x) => x.id !== e.id); save(); renderAll(); toast('消しました');
     };
+    li.className = 'tap';
+    li.onclick = (ev) => { if (ev.target === del) return; openEntry(e.type, e); };
     li.append(tag, txt, amt, del);
     return li;
   }));
@@ -494,7 +500,7 @@ function renderHist() {
 }
 
 function renderAll() {
-  document.getElementById('monthLabel').textContent = curYM.replace('-', '年') + '月';
+  document.getElementById('monthLabel').textContent = curYM.slice(0, 4) + '年' + (+curYM.slice(5)) + '月';
   renderHome(); renderLog(); renderFamily(); renderHist();
 }
 
@@ -511,25 +517,39 @@ document.getElementById('prevM').onclick = () => shiftMonth(-1);
 document.getElementById('nextM').onclick = () => shiftMonth(1);
 
 const dlg = document.getElementById('entryDlg');
-let entryType = 'cash', pickedCat = null;
-const TITLES = { withdraw: '🏧 ATMでおろした', cash: '📝 現金で使った', clothes: '🛍️ 服・買い物をした' };
+let entryType = 'cash', pickedCat = null, editingId = null;
+const TITLES = { withdraw: '🏧 ATMでおろした', cash: '📝 現金で使った', clothes: '🛍️ 服・買い物をした', carry: '👛 手持ちの現金' };
 document.querySelectorAll('[data-open]').forEach((b) => b.onclick = () => openEntry(b.dataset.open));
-function openEntry(type) {
-  entryType = type; pickedCat = null;
-  document.getElementById('entryTitle').textContent = TITLES[type];
-  const defDate = curYM === ymOf(new Date()) ? todayStr() : curYM + '-01';
-  document.getElementById('eDate').value = defDate;
-  document.getElementById('eAmt').value = type === 'withdraw' ? Math.max(0, state.settings.cashBudget - sum(monthEntries(curYM).filter((e) => e.type === 'withdraw'))) || '' : '';
-  document.getElementById('eMemo').value = '';
-  document.getElementById('eErr').textContent = '';
-  const wrap = document.getElementById('catWrap');
-  wrap.hidden = type !== 'cash';
+function drawCatPick(extra) {
   const cp = document.getElementById('catPick');
-  cp.replaceChildren(...cashCats().map((c) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = c; b.onclick = () => { pickedCat = c; cp.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); document.getElementById('eErr').textContent = ''; }; return b; }));
-  dlg.showModal();
-  setTimeout(() => document.getElementById('eAmt').focus(), 50);
+  const list = cashCats();
+  if (extra && !list.includes(extra)) list.push(extra);
+  cp.replaceChildren(...list.map((c) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = c; b.classList.toggle('on', c === pickedCat); b.onclick = () => { pickedCat = c; cp.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); document.getElementById('eErr').textContent = ''; }; return b; }));
 }
-document.getElementById('eCancel').onclick = () => dlg.close();
+function setEntryType(type) {
+  entryType = type;
+  document.getElementById('catWrap').hidden = type !== 'cash';
+  document.querySelectorAll('#typePick button').forEach((x) => x.classList.toggle('on', x.dataset.t === type));
+}
+function openEntry(type, edit) {
+  editingId = edit ? edit.id : null;
+  pickedCat = edit && edit.type === 'cash' ? edit.cat : null;
+  document.getElementById('entryTitle').textContent = edit ? '✏️ きろくを修正' : TITLES[type];
+  document.getElementById('eSubmit').textContent = edit ? '修正する' : 'きろくする';
+  document.getElementById('eDate').value = edit ? edit.date : todayStr();
+  document.getElementById('eAmt').value = edit ? edit.amount : (type === 'withdraw' ? Math.max(0, state.settings.cashBudget - sum(monthEntries(ymOf(new Date())).filter((e) => e.type === 'withdraw'))) || '' : '');
+  document.getElementById('eMemo').value = edit ? (edit.memo || '') : '';
+  document.getElementById('eErr').textContent = '';
+  const tw = document.getElementById('typeWrap');
+  tw.hidden = !edit;
+  document.getElementById('typePick').replaceChildren(...Object.keys(TITLES).map((t) => { const b = document.createElement('button'); b.type = 'button'; b.dataset.t = t; b.textContent = TYPE_LABEL[t]; b.onclick = () => { setEntryType(t); document.getElementById('eErr').textContent = ''; }; return b; }));
+  setEntryType(type);
+  drawCatPick(pickedCat);
+  dlg.showModal();
+  if (!edit) setTimeout(() => document.getElementById('eAmt').focus(), 50);
+}
+document.getElementById('eCancel').onclick = () => { editingId = null; dlg.close(); };
+dlg.addEventListener('close', () => { editingId = null; });
 ['eAmt', 'eDate'].forEach((id) => document.getElementById(id).addEventListener('input', () => { document.getElementById('eErr').textContent = ''; }));
 document.getElementById('entryForm').addEventListener('submit', (ev) => {
   ev.preventDefault();
@@ -539,8 +559,15 @@ document.getElementById('entryForm').addEventListener('submit', (ev) => {
   if (!date) { err.textContent = '日付を入れてね'; return; }
   if (!amt || amt <= 0) { err.textContent = '金額を入れてね'; return; }
   if (entryType === 'cash' && !pickedCat) { err.textContent = 'なにに使ったか選んでね'; return; }
+  const memo = document.getElementById('eMemo').value.trim();
+  if (editingId) {
+    const e = state.entries.find((x) => x.id === editingId);
+    if (e) Object.assign(e, { type: entryType, date, amount: amt, cat: entryType === 'cash' ? pickedCat : '', memo });
+    editingId = null; save(); dlg.close(); curYM = date.slice(0, 7); renderAll(); toast('修正したよ✏️');
+    return;
+  }
   const before = { wd: sum(monthEntries(date.slice(0, 7)).filter((e) => e.type === 'withdraw')), cl: sum(monthEntries(date.slice(0, 7)).filter((e) => e.type === 'clothes')) };
-  state.entries.push({ id: uid(), type: entryType, date, amount: amt, cat: entryType === 'cash' ? pickedCat : '', memo: document.getElementById('eMemo').value.trim() });
+  state.entries.push({ id: uid(), type: entryType, date, amount: amt, cat: entryType === 'cash' ? pickedCat : '', memo });
   save(); dlg.close(); curYM = date.slice(0, 7); renderAll();
   if (entryType === 'withdraw' && before.wd + amt > state.settings.cashBudget) toast('予算オーバーだよ…🥺');
   else if (entryType === 'clothes' && before.cl + amt > state.settings.clothesBudget) toast('服の予算をこえちゃった…🥺');
@@ -549,7 +576,7 @@ document.getElementById('entryForm').addEventListener('submit', (ev) => {
 
 const wdlg = document.getElementById('walletDlg');
 document.getElementById('walletBtn').onclick = () => {
-  const d = curYM === ymOf(new Date()) ? todayStr() : monthEnd(curYM);
+  const d = todayStr();
   document.getElementById('wDate').value = d;
   document.getElementById('wAmt').value = '';
   document.getElementById('wErr').textContent = '';
